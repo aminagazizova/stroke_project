@@ -1,12 +1,24 @@
-from sqlalchemy import Column, Integer, String
-from .database import Base
+from sqlalchemy import Column, String, Boolean
+from sqlalchemy.dialects.postgresql import UUID
+import uuid
+
+from app.database import Base
 
 
 class User(Base):
+
     __tablename__ = "users"
 
-    id = Column(Integer, primary_key=True, index=True)
-    email = Column(String, unique=True, nullable=False, index=True)
-    full_name = Column(String, nullable=False)
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4
+    )
+
+    email = Column(String, unique=True, nullable=False)
+
     password_hash = Column(String, nullable=False)
-    role = Column(String, nullable=False, default="USER")
+
+    role = Column(String, default="USER")
+
+    is_active = Column(Boolean, default=True)

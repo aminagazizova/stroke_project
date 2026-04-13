@@ -1,5 +1,12 @@
 import os
+import threading
+
 from fastapi import FastAPI
+
+from app.kafka.consumer import consumer
+from app.services.analysis_service import run_analysis
+
+from app.database import analysis_tasks_collection
 from pymongo import MongoClient
 
 app = FastAPI(title="Risk Analysis & Reporting Service")
@@ -42,24 +49,15 @@ def get_status(analysis_task_id: str):
 
 @app.get("/api/analyses/{analysis_task_id}/result")
 def get_result(analysis_task_id: str):
-    item = analysis_tasks_collection.find_one({"analysis_task_id": analysis_task_id})
-    if not item:
-        return {"detail": "Analysis task not found"}
 
-    return {
-        "analysisTaskId": analysis_task_id,
-        "riskScore": 5,
-        "riskLevel": "MEDIUM",
-        "summary": "MVP result stub",
-        "findings": [
-            {
-                "ruleCode": "R1",
-                "ruleName": "Крупная операция",
-                "riskLevel": "MEDIUM",
-                "description": "Обнаружена операция выше заданного порога"
-            }
-        ]
-    }
+    item = analysis_results_collection.find_one(
+        {"analysis_task_id": analysis_task_id}
+    )
+
+    if not item:
+        return {"detail": "Analysis not completed yet"}
+
+    return item
 
 
 @app.get("/api/reports/{analysis_task_id}")
@@ -69,3 +67,15 @@ def get_report(analysis_task_id: str):
         "status": "READY",
         "downloadUrl": f"/files/reports/{analysis_task_id}.json"
     }
+
+@app.on_event("startup")
+def start_kafka_listener():
+
+    def listen():
+
+        for message in consumer:
+            run_analysis(message.value)
+
+    thread = threading.Thread(target=listen)
+
+    thread.start()

@@ -1,27 +1,22 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 
 
 class RegisterRequest(BaseModel):
-    email: EmailStr
+
+    email: str
+
     password: str
-    full_name: str
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+
+    email: str
+
     password: str
 
 
-class UserResponse(BaseModel):
-    id: int
-    email: EmailStr
-    full_name: str
-    role: str
-
-    class Config:
-        from_attributes = True
-
-
 class TokenResponse(BaseModel):
+
     access_token: str
-    token_type: str = "bearer"
+
+    refresh_token: str
