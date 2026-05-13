@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Depends, HTTPException
 
 from sqlalchemy.orm import Session
-
+from app.models import User
 from app.database import SessionLocal, Base, engine
 from app.schemas import *
 from app.auth import *
@@ -46,43 +46,27 @@ def register(
 
 
 @app.post("/api/auth/login")
-
 def login(
     payload: LoginRequest,
     db: Session = Depends(get_db)
 ):
-
     user = db.query(User).filter(
         User.email == payload.email
     ).first()
 
     if not user:
-
-        raise HTTPException(status_code=401)
+        raise HTTPException(status_code=401, detail="Неверные учетные данные")
 
     if not verify_password(
-            payload.password,
-            user.password_hash
+        payload.password,
+        user.password_hash
     ):
+        raise HTTPException(status_code=401, detail="Неверные учетные данные")
 
-        raise HTTPException(status_code=401)
-
-    access_token = create_access_token(
-
-        {"sub": user.email}
-
-    )
-
-    refresh_token = create_refresh_token(
-
-        {"sub": user.email}
-
-    )
+    access_token = create_access_token({"sub": user.email})
+    refresh_token = create_refresh_token({"sub": user.email})
 
     return TokenResponse(
-
         access_token=access_token,
-
         refresh_token=refresh_token
-
     )

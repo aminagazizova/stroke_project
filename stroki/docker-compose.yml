@@ -1,120 +1,172 @@
 version: "3.9"
 
 services:
-  postgres:
-    image: postgres:16
-    container_name: stroki-postgres
-    environment:
-      POSTGRES_DB: stroki
-      POSTGRES_USER: stroki
-      POSTGRES_PASSWORD: stroki
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
-  mongodb:
-    image: mongo:7
-    container_name: stroki-mongodb
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo_data:/data/db
-
-  redis:
-    image: redis:7
-    container_name: stroki-redis
-    ports:
-      - "6379:6379"
 
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.3
-    container_name: stroki-zookeeper
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
     ports:
       - "2181:2181"
+    healthcheck:
+      test: [ "CMD-SHELL", "echo ruok | nc -w 3 localhost 2181 || exit 1" ]
+      interval: 10s
+      retries: 10
 
   kafka:
     image: confluentinc/cp-kafka:7.5.3
-    container_name: stroki-kafka
     depends_on:
-      - zookeeper
-    ports:
-      - "9092:9092"
+      zookeeper:
+        condition: service_healthy
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "kafka:9092"]
+      interval: 10s
+      retries: 5
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: stroki
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 5
+
+  mongo:
+    image: mongo:7
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: [ "CMD-SHELL", "mongosh --eval 'db.adminCommand({ ping: 1 })' || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
 
   minio:
-    image: minio/minio:latest
-    container_name: stroki-minio
-    command: server /data --console-address ":9001"
+    image: minio/minio
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: minio123
+    command: server /data
     ports:
       - "9000:9000"
-      - "9001:9001"
     volumes:
       - minio_data:/data
-
-  gateway-service:
-    build: ./gateway-service
-    container_name: gateway-service
-    ports:
-      - "8000:8000"
-    depends_on:
-      - identity-service
-      - document-processing-service
-      - risk-analysis-reporting-service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      retries: 5
 
   identity-service:
     build: ./identity-service
-    container_name: identity-service
     ports:
       - "8001:8001"
     environment:
-      DATABASE_URL: postgresql://stroki:stroki@postgres:5432/stroki
-      JWT_SECRET: supersecretkey
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/stroki
+      JWT_SECRET: supersecret
+      REDIS_URL: redis://redis:6379
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
 
   document-processing-service:
     build: ./document-processing-service
-    container_name: document-processing-service
     ports:
       - "8002:8002"
     environment:
-      MONGO_URL: mongodb://mongodb:27017
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MONGO_URL: mongodb://mongo:27017
       MINIO_ENDPOINT: minio:9000
-      MINIO_ACCESS_KEY: minioadmin
-      MINIO_SECRET_KEY: minioadmin
-      MINIO_BUCKET: stroki-documents
+      MINIO_ACCESS_KEY: minio
+      MINIO_SECRET_KEY: minio123
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     depends_on:
-      - mongodb
-      - kafka
-      - minio
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
-  risk-analysis-reporting-service:
+
+  risk-analysis-service:
     build: ./risk-analysis-reporting-service
-    container_name: risk-analysis-reporting-service
     ports:
       - "8003:8003"
     environment:
-      DATABASE_URL: postgresql://stroki:stroki@postgres:5432/stroki
-      MONGO_URL: mongodb://mongodb:27017
+      MONGO_URL: mongodb://mongo:27017
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     depends_on:
-      - postgres
-      - mongodb
-      - kafka
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+
+  gateway-service:
+    build: ./gateway-service
+    ports:
+      - "8000:8000"
+    environment:
+      IDENTITY_URL: http://identity-service:8001
+      DOCUMENT_URL: http://document-processing-service:8002
+      RISK_URL: http://risk-analysis-service:8003
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      identity-service:
+        condition: service_healthy
+      document-processing-service:
+        condition: service_healthy
+      risk-analysis-service:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
-  postgres_data:
   mongo_data:
   minio_data:
+  postgres_data:
