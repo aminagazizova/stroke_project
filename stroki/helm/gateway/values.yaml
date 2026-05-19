@@ -1,0 +1,8 @@
+replicaCount: 2
+
+image:
+  repository: stroke/gateway
+  tag: latest
+
+service:
+  port: 8000
